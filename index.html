@@ -1,0 +1,195 @@
+<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Джай: Лес 404</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#020403;color:#d8ffe0;font:16px system-ui,sans-serif;user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+#ui{position:fixed;inset:0;display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:safe center;text-align:center;padding:16px;box-sizing:border-box;background:#020605e6;overflow:auto}
+h1{margin:0;font-size:46px;color:#7f9;text-shadow:4px 0 #f0a,-4px 0 #0ff}
+button,input{font:inherit;padding:11px;border:2px solid #7f9;background:#0b1a10;color:#fff;width:260px;box-sizing:border-box;text-align:center}
+input{font-size:24px;letter-spacing:5px}
+[hidden]{display:none!important}
+#hud,#msg,#dot,#note,#fade{position:fixed;pointer-events:none;text-shadow:0 0 4px #000}
+#hud{left:10px;top:8px;white-space:pre-line}
+#dot{left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:3px;background:#fff;box-shadow:0 0 3px #000}
+#msg{left:0;right:0;top:22%;text-align:center;font-weight:700;color:#ff8}
+#note{left:50%;bottom:130px;transform:translateX(-50%);width:min(520px,85%);background:#000c;border-left:3px solid #f0a;padding:12px}
+#fade{inset:0;background:radial-gradient(transparent 45%,#000d)}
+#fire{position:fixed;right:24px;bottom:24px;width:90px;height:90px;border-radius:50%;touch-action:none}
+</style>
+<body>
+<canvas id="v"></canvas><div id="fade"></div>
+<div id="hud"></div><div id="dot" hidden></div><div id="msg"></div><div id="note" hidden></div>
+<button id="fire" hidden>Огонь</button>
+<div id="ui">
+<h1>Лес 404</h1>
+<div>Джай и его друг провалились в сломанную игру. Лес рассыпается на пиксели, и по нему кто-то ходит.</div>
+<button id="host">Создать игру</button>
+<input id="code" readonly hidden aria-label="Код твоей комнаты">
+<button id="copy" hidden>Скопировать код</button>
+<button id="go" hidden>Войти в лес</button>
+<input id="in" maxlength="6" placeholder="КОД" autocomplete="off" aria-label="Код друга">
+<button id="join">Подключиться к другу</button>
+<small>WASD: ходить, Shift: бежать, мышь: смотреть, клик: стрелять.<br>На телефоне: слева ходьба, справа обзор.</small>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4/dist/umd/supabase.js"></script>
+<script>
+const $=i=>document.getElementById(i),T=THREE;
+const SB='https://sqpiiurmzjijpossklxu.supabase.co',KEY='sb_publishable_aP7X6Agpypv6SeDIEZRpKQ_E-GmQggU';
+const ABC='ABCDEFGHJKLMNPQRSTUVWXYZ23456789',myId=Math.random().toString(36).slice(2,8);
+const NOTES=['Запись 1: «Разработчик бросил игру. Лес всё ещё работает. Не должен».','Запись 2: «Нас было трое. Вернулся только я. Не отходи от друга».','Запись 3: «То, что ходит между деревьями, замирает, когда на него смотрят».','Запись 4: «Его зовут 404. Это был персонаж. Его удалили. Он не согласен».','Запись 5: «Терминал в хижине откроет выход. Во время взлома он придёт в ярость».'];
+let code,isHost,ch,net=false,started=false,other=null,got=false,joinT=0,sent=0,prev=0,DT=0;
+let G={s:0,k:0,p:0,r:0},bugs=[],hits=[],bugId=1,spawn=8,dead=0,cd=0,firing=false,recoil=0,bob=0,lastHp=100,shake=0,beat=0,joy=null,eye=null,ac,noteT;
+const me={x:1,z:14,y:0,pitch:0,hp:100,rv:0},st={x:0,z:-35},keys={},trees=[],frags=[],deb=[],bm=new Map();
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z),players=()=>other?[me,other]:[me];
+const R=new T.WebGLRenderer({canvas:$('v')}),sc=new T.Scene(),cam=new T.PerspectiveCamera(75,1,.05,300);
+sc.background=new T.Color(0x04120d);sc.fog=new T.Fog(0x04120d,3,42);cam.rotation.order='YXZ';
+const moon=new T.DirectionalLight(0x99aaff,.8);moon.position.set(20,40,10);
+sc.add(cam,moon,new T.HemisphereLight(0x6688bb,0x122210,1.3));
+const L=(c,e=0)=>new T.MeshLambertMaterial({color:c,emissive:e}),B=(c,o)=>new T.MeshBasicMaterial({color:c,...o});
+const box=new T.BoxGeometry(),sph=new T.SphereGeometry(1,8,6),cone=new T.ConeGeometry(1,1,7),cyl=new T.CylinderGeometry(1,1,1,7);
+function mesh(to,g,m,sx,sy,sz,x,y,z){const o=new T.Mesh(g,m);o.scale.set(sx,sy,sz);o.position.set(x,y,z);to.add(o);return o}
+function light(to,y,z){const l=new T.SpotLight(0xfff0cc,45,38,.55,.6,1);l.position.set(0,y,z);l.target.position.set(0,y,z-5);to.add(l,l.target)}
+light(cam,0,0);
+const gun=new T.Group();cam.add(gun);
+mesh(gun,box,L(0x445566,0x0a1520),.09,.11,.42,0,0,0);mesh(gun,box,B(0x55ffcc),.095,.02,.2,0,.06,0);mesh(gun,box,L(0x333333),.06,.18,.08,0,-.12,.12);
+const flash=mesh(gun,sph,B(0xffee88),.06,.06,.06,0,0,-.28);
+const mon=new T.Group(),arms=[],black=L(0x070707),white=B(0xffffff,{fog:false});
+mesh(mon,cyl,black,.25,1.8,.18,0,1.7,0);mesh(mon,sph,black,.3,.42,.3,0,2.9,0);
+for(const x of[-1,1]){mesh(mon,sph,white,.05,.05,.05,x*.11,2.95,.28);mesh(mon,box,black,.13,.9,.13,x*.15,.45,0);
+ const a=new T.Group();a.position.set(x*.36,2.45,0);mesh(a,box,black,.09,2,.09,0,-1,0);mesh(a,cone,L(0x770022,0x330011),.1,.45,.1,0,-2.1,0);mon.add(a);arms.push(a)}
+const pal=new T.Group(),plegs=[];
+mesh(pal,box,L(0x2277ff,0x0a2255),.6,.7,.35,0,1.15,0);mesh(pal,box,L(0xffcc99,0x443322),.4,.4,.4,0,1.75,0);
+for(const x of[-.16,.16]){const g=new T.Group();g.position.set(x,.8,0);mesh(g,box,L(0x333366,0x111122),.22,.8,.22,0,-.4,0);pal.add(g);plegs.push(g)}
+light(pal,1.5,-.3);pal.visible=false;sc.add(mon,pal);
+const portal=new T.Group();portal.position.set(0,2.2,-45);portal.visible=false;
+for(let i=0;i<3;i++)mesh(portal,new T.TorusGeometry(2-i*.5,.1,6,32),B(i%2?0xff22aa:0x44ffff,{fog:false}),1,1,1,0,0,0);
+const cab=new T.Group(),wood=L(0x5a3f2a);mesh(cab,box,wood,6,3,4,0,1.5,0);mesh(cab,cone,L(0x2a1a10),5,2,4,0,4,0);
+const term=mesh(cab,box,B(0x33ff88),1.4,.9,.05,0,1.5,2.03);sc.add(portal,cab);
+let glitch;
+function build(){
+ let s=[...code].reduce((a,c)=>(a*31+c.charCodeAt())%2147483646,7)+1;
+ const r=()=>(s=s*16807%2147483647)/2147483647,o=new T.Object3D();
+ mesh(sc,new T.PlaneGeometry(220,220),L(0x14261a),1,1,1,0,0,0).rotation.x=-Math.PI/2;
+ for(let i=0;i<5;i++){const a=i*1.257+r()*.9,d=22+r()*30,f=new T.Group(),m=B(0xffdd33,{fog:false});f.position.set(Math.cos(a)*d,0,Math.sin(a)*d);
+  mesh(f,new T.OctahedronGeometry(1),m,.35,.5,.35,0,1.2,0);mesh(f,cyl,B(0xffdd33,{transparent:true,opacity:.2,fog:false}),.2,40,.2,0,20,0);sc.add(f);frags.push(f)}
+ while(trees.length<1200){const x=(r()-.5)*150,z=(r()-.5)*150;
+  if(Math.hypot(x,z)>8&&Math.hypot(x,z-14)>4&&Math.hypot(x,z+45)>6&&frags.every(f=>Math.hypot(x-f.position.x,z-f.position.z)>3))trees.push([x,z,.15+r()*.25,5+r()*6])}
+ const tr=new T.InstancedMesh(cyl,L(0x4a3524),1200),cr=new T.InstancedMesh(cone,L(0x1c4a28),2400),gr=new T.InstancedMesh(cone,L(0x2a5a2c),4000);
+ const put=(m,i,x,y,z,w,h)=>{o.position.set(x,y,z);o.scale.set(w,h,w);o.updateMatrix();m.setMatrixAt(i,o.matrix)};
+ trees.forEach(([x,z,w,h],i)=>{put(tr,i,x,h/2,z,w,h);put(cr,i*2,x,h*.7,z,w*7,h*.5);put(cr,i*2+1,x,h*.95,z,w*5,h*.4)});
+ for(let i=0;i<4000;i++){const h=.2+r()*.4;put(gr,i,(r()-.5)*130,h/2,(r()-.5)*130,.07,h)}
+ const pos=[],col=[];for(let i=0;i<900;i++){pos.push((r()-.5)*100,r()*10,(r()-.5)*100);col.push(...[[1,0,.7],[0,1,1],[.3,1,.3]][i%3])}
+ const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(pos,3));geo.setAttribute('color',new T.Float32BufferAttribute(col,3));
+ glitch=new T.Points(geo,new T.PointsMaterial({size:.1,vertexColors:true}));sc.add(tr,cr,gr,glitch);
+}
+function snd(f,d,v,t='square'){if(!ac)return;const o=ac.createOscillator(),g=ac.createGain(),n=ac.currentTime;o.type=t;o.frequency.setValueAtTime(f,n);o.frequency.exponentialRampToValueAtTime(f/3,n+d);g.gain.setValueAtTime(v,n);g.gain.exponentialRampToValueAtTime(.001,n+d);o.connect(g).connect(ac.destination);o.start();o.stop(n+d)}
+function note(t){$('note').textContent=t;$('note').hidden=false;clearTimeout(noteT);noteT=setTimeout(()=>$('note').hidden=true,7000)}
+const count=()=>[0,1,2,3,4].filter(i=>G.k>>i&1).length;
+function setG(n){const nk=n.k&~G.k,ns=n.s!=G.s;G=n;
+ if(nk){note(NOTES[count()-1]);snd(880,.4,.2)}
+ if(ns&&n.s==2){note('Выход открыт: портал за хижиной. Беги!');snd(300,1.2,.3,'sawtooth')}
+ if(ns&&n.s==3)note('Лес свернулся в одну строку кода. Вы дома… но в списке игроков всё ещё кто-то лишний.')}
+function warp(){const a=Math.random()*7;st.x=me.x+Math.cos(a)*26;st.z=me.z+Math.sin(a)*26}
+function damage(id){if(!id)return warp();const b=bugs.find(b=>b.id==id);if(b)b.hp--}
+function sim(dt){
+ const all=players(),alive=all.filter(p=>p.hp>0);
+ if(!alive.length){if((dead+=dt)>3){dead=0;bugs=[];st.x=0;st.z=-35;me.x=1;me.z=14;me.hp=100;if(other)other.hp=100;setG({s:0,k:0,p:0,r:G.r+1});note('Игра перезагрузилась. Лес вас помнит.')}return}
+ for(const p of all)if(p.hp<=0){p.rv=alive.some(q=>dist(p,q)<2.5)?p.rv+dt:0;if(p.rv>3){p.hp=50;p.rv=0}}
+ if(G.s==3)return;
+ if(G.s==0){frags.forEach((f,i)=>{if(!(G.k>>i&1)&&alive.some(p=>dist(p,f.position)<1.8))setG({...G,k:G.k|1<<i})});if(G.k==31)setG({...G,s:1})}
+ if(G.s==1){const n=alive.filter(p=>Math.hypot(p.x,p.z-4)<4).length;if(n)setG({...G,p:G.p+dt*(n>1?1.5:1)});if(G.p>=40)setG({...G,s:2})}
+ if(G.s==2&&alive.some(p=>Math.hypot(p.x,p.z+45)<2.5)){bugs=[];return setG({...G,s:3})}
+ const near=e=>alive.reduce((a,b)=>dist(e,b)<dist(e,a)?b:a),t=near(st),d=dist(st,t);
+ const seen=alive.some(p=>{const x=st.x-p.x,z=st.z-p.z,l=Math.hypot(x,z);return l<30&&(-Math.sin(p.y)*x-Math.cos(p.y)*z)/l>.82});
+ const v=(G.s?4:2.4)*(seen?(G.s?.3:0):1)*dt;
+ if(d>1.4){st.x+=(t.x-st.x)/d*v;st.z+=(t.z-st.z)/d*v}else{t.hp-=45;warp()}
+ if(d>55)warp();
+ if((spawn-=dt)<=0&&bugs.length<(G.s?9:4)){spawn=G.s==1?2:G.s==2?3:7;const a=Math.random()*7;bugs.push({id:bugId++,x:t.x+Math.cos(a)*18,z:t.z+Math.sin(a)*18,hp:3})}
+ for(const b of bugs){const q=near(b),l=dist(b,q);if(l>1){b.x+=(q.x-b.x)/l*3*dt;b.z+=(q.z-b.z)/l*3*dt}else q.hp-=12*dt}
+ bugs=bugs.filter(b=>b.hp>0);
+}
+function shoot(){cd=.22;recoil=1;snd(500,.08,.08);
+ const f=cam.getWorldDirection(new T.Vector3());let best=null,bd=35;
+ const aim=(id,x,y,z,r)=>{const v=new T.Vector3(x,y,z).sub(cam.position),d=v.dot(f);if(d>0&&d<bd&&v.addScaledVector(f,-d).length()<r){best=id;bd=d}};
+ aim(0,st.x,2,st.z,.7);aim(0,st.x,2.9,st.z,.5);bugs.forEach(b=>aim(b.id,b.x,.3,b.z,.6));
+ if(best!==null){isHost?damage(best):hits.push(best);snd(130,.12,.12,'sawtooth')}}
+function push(x,z,m){const a=me.x-x,b=me.z-z,d=Math.hypot(a,b);if(d<m&&d>0){me.x=x+a/d*m;me.z=z+b/d*m}}
+function move(dt){if(me.hp<=0)return;let f=(keys.KeyW?1:0)-(keys.KeyS?1:0),r=(keys.KeyD?1:0)-(keys.KeyA?1:0);
+ if(joy){f=-joy.dy/50;r=joy.dx/50}
+ const l=Math.max(1,Math.hypot(f,r)),v=(keys.ShiftLeft?6:3.8)*dt/l,sin=Math.sin(me.y),cos=Math.cos(me.y);
+ me.x+=(-sin*f+cos*r)*v;me.z+=(-cos*f-sin*r)*v;if(f||r)bob+=dt*(keys.ShiftLeft?15:10);
+ for(const[x,z,w]of trees)push(x,z,w+.3);push(0,0,3.6);
+ me.x=Math.max(-70,Math.min(70,me.x));me.z=Math.max(-70,Math.min(70,me.z))}
+const post=payload=>ch.send({type:'broadcast',event:'m',payload});
+function recv(m){const now=performance.now();
+ if(isHost){if(m.to)return;
+  if(other&&other.i!=m.i)return post({to:m.i,full:1});
+  if(!other){other={i:m.i,hp:100,rv:0};note('Друг вошёл в лес.')}
+  Object.assign(other,{x:m.x,z:m.z,y:m.y,t:now});m.h.forEach(damage)}
+ else{if(m.to!=myId)return;
+  if(m.full){alert('В комнате уже двое');return location.reload()}
+  got=true;other=Object.assign(other||{},{x:m.x,z:m.z,y:m.y,hp:m.hp,t:now});
+  if(m.G.r!=G.r){me.x=-1;me.z=14}
+  setG(m.G);me.hp=m.me;bugs=m.b.map(([id,x,z])=>({id,x,z}));st.x=m.s[0];st.z=m.s[1]}}
+function send(now){if(!net||now-sent<90)return;sent=now;
+ if(!isHost){post({i:myId,x:me.x,z:me.z,y:me.y,h:hits});hits=[]}
+ else if(other)post({to:other.i,x:me.x,z:me.z,y:me.y,hp:me.hp,me:other.hp,G,b:bugs.map(b=>[b.id,+b.x.toFixed(1),+b.z.toFixed(1)]),s:[st.x,st.z]})}
+function tick(now){DT=Math.max(0,Math.min(.05,(now-prev)/1000));prev=now;if(!started)return;
+ if(other&&now-other.t>4000){other=null;note('Связь с другом потеряна.')}
+ move(DT);cd-=DT;if(firing&&cd<=0&&me.hp>0)shoot();if(isHost)sim(DT);send(now)}
+function draw(now){const dt=DT,near=Math.hypot(st.x-me.x,st.z-me.z);
+ cam.position.set(me.x,me.hp>0?1.7+Math.sin(bob)*.06:.45,me.z);
+ if(me.hp<lastHp-.1){shake=1;snd(90,.25,.3,'sawtooth')}lastHp=me.hp;shake*=.9;
+ cam.rotation.set(me.pitch,me.y,(me.hp>0?0:.7)+(Math.random()-.5)*shake*.15);
+ recoil*=.8;gun.position.set(.22+Math.sin(bob/2)*.015,-.2+Math.abs(Math.sin(bob/2))*.015+Math.sin(now/600)*.004,-.5+recoil*.09);gun.rotation.x=recoil*.3;flash.visible=recoil>.5;
+ frags.forEach((f,i)=>{f.visible=!(G.k>>i&1);f.children[0].rotation.y+=dt*2;f.children[0].position.y=1.2+Math.sin(now/300+i)*.15});
+ portal.visible=G.s>=2;portal.children.forEach((c,i)=>{c.rotation.y+=dt*(i+1);c.rotation.x+=dt*.6});
+ term.material.color.setHex(G.s==1&&now%300<150?0xff2266:0x33ff88);
+ mon.visible=G.s<3&&Math.random()>.02;mon.position.set(st.x+(Math.random()<.08?Math.random()-.5:0),0,st.z);mon.rotation.y=Math.atan2(me.x-st.x,me.z-st.z);
+ arms.forEach((a,i)=>{a.rotation.x=Math.sin(now/180+i*3)*.4-(near<7?1.5:0);a.rotation.z=(i?.15:-.15)});
+ for(const b of bugs){let m=bm.get(b.id);if(!m){m=new T.Group();m.legs=[];mesh(m,sph,L(0x772266,0x440033),.35,.22,.45,0,.3,0);
+   for(const x of[-.12,.12])mesh(m,sph,B(0xff2244),.07,.07,.07,x,.38,.4);
+   for(let i=0;i<6;i++)m.legs.push(mesh(m,box,L(0x330022,0x220011),.5,.04,.04,i<3?-.4:.4,.18,(i%3-1)*.25));
+   m.position.set(b.x,0,b.z);bm.set(b.id,m);sc.add(m)}
+  m.position.x+=(b.x-m.position.x)*.35;m.position.z+=(b.z-m.position.z)*.35;m.rotation.y=Math.atan2(me.x-b.x,me.z-b.z);
+  m.legs.forEach((l,i)=>{l.rotation.y=Math.sin(now/40+i*2)*.6;l.rotation.z=Math.sin(now/40+i)*.3})}
+ for(const[id,m]of bm)if(!bugs.some(b=>b.id==id)){for(let i=0;i<10;i++){const p=mesh(sc,box,B(i&1?0xff22aa:0x22ffee),.1,.1,.1,m.position.x,.4,m.position.z);p.v=new T.Vector3(Math.random()*4-2,2+Math.random()*3,Math.random()*4-2);p.t=.7;deb.push(p)}sc.remove(m);bm.delete(id)}
+ for(let i=deb.length;i--;){const p=deb[i];p.v.y-=9*dt;p.position.addScaledVector(p.v,dt);p.rotation.x+=9*dt;if((p.t-=dt)<0){sc.remove(p);p.material.dispose();deb.splice(i,1)}}
+ pal.visible=!!other&&other.x!=null;if(pal.visible){const step=Math.hypot(other.x-pal.position.x,other.z-pal.position.z);pal.position.x+=(other.x-pal.position.x)*.25;pal.position.z+=(other.z-pal.position.z)*.25;
+  pal.rotation.set(0,other.y,other.hp>0?0:1.5);plegs.forEach((l,i)=>l.rotation.x=step>.05?Math.sin(now/90+i*3.14)*.7:0)}
+ glitch.position.y=Math.sin(now/900)*.5;glitch.rotation.y=Math.sin(now/7000)*.05;
+ const g=G.s<3?Math.max(0,1-near/12):0;
+ $('v').style.filter=Math.random()<g*.5?`hue-rotate(${Math.random()*360}deg) contrast(${1+g})`:'';
+ $('v').style.transform=Math.random()<g*.25?`translateX(${Math.random()*24-12}px) scaleY(${1+Math.random()*.05})`:'';
+ if(g&&(beat-=dt)<0){beat=1-g*.7;snd(60,.18,.5,'sine')}
+ $('hud').textContent=`Комната ${code}\nЗдоровье ${Math.max(0,Math.ceil(me.hp))}\nКуски кода ${count()}/5\n`+(other?`Друг: ${Math.max(0,Math.ceil(other.hp))}`:'Друг не подключён')+(net?'':'\nНет сети');
+ $('msg').textContent=!isHost&&!got?(now-joinT>8000?'Комната не найдена. Обнови страницу и проверь код.':'Ищем друга…'):!isHost&&!other?'Нет связи с другом':me.hp<=0?'Ты упал. Жди друга':other&&other.hp<=0?'Подойди к другу и постой рядом 3 секунды':['Найди куски кода под жёлтыми лучами',`Встань у экрана хижины. Взлом ${G.p/40*100|0}%`,'Портал за хижиной. Беги!','Вы выбрались'][G.s];
+ R.render(sc,cam)}
+function frame(now){tick(now);if(started)draw(now);requestAnimationFrame(frame)}
+new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),50)']))).onmessage=()=>{if(document.hidden)tick(performance.now())};
+const lock=()=>{try{$('v').requestPointerLock?.()?.catch?.(()=>{})}catch{}};
+function start(c,h){code=c;isHost=h;joinT=performance.now();me.x=h?1:-1;build();$('ui').hidden=true;$('dot').hidden=false;
+ if(matchMedia('(pointer:coarse)').matches)$('fire').hidden=false;else lock();
+ if(window.AudioContext){ac=new AudioContext();const o=ac.createOscillator(),g=ac.createGain();o.type='sawtooth';o.frequency.value=41;g.gain.value=.04;o.connect(g).connect(ac.destination);o.start()}
+ ch=window.supabase?.createClient(SB,KEY,{realtime:{params:{eventsPerSecond:20}}}).channel('jai-'+c);
+ ch?.on('broadcast',{event:'m'},e=>recv(e.payload)).subscribe(s=>net=s=='SUBSCRIBED');
+ note('Джай: «Это наша игра… только сломанная. Найди 5 кусков кода. И не поворачивайся к нему спиной».');started=true}
+$('host').onclick=()=>{$('code').value=Array.from(crypto.getRandomValues(new Uint8Array(6)),n=>ABC[n%32]).join('');
+ for(const i of['code','copy','go'])$(i).hidden=false;for(const i of['host','in','join'])$(i).hidden=true};
+$('copy').onclick=()=>navigator.clipboard?.writeText($('code').value);
+$('go').onclick=()=>start($('code').value,true);
+$('in').oninput=()=>$('in').value=$('in').value.toUpperCase().replace(/[^A-Z0-9]/g,'');
+$('join').onclick=()=>$('in').value.length==6?start($('in').value,false):$('in').focus();
+onkeydown=e=>keys[e.code]=1;onkeyup=e=>keys[e.code]=0;onblur=()=>{firing=false;for(const k in keys)keys[k]=0};
+const look=(x,y)=>{me.y-=x*.0025;me.pitch=Math.max(-1.3,Math.min(1.3,me.pitch-y*.0025))};
+onmousemove=e=>{if(document.pointerLockElement)look(e.movementX,e.movementY)};
+$('v').onpointerdown=e=>{if(!started)return;const p={id:e.pointerId,x:e.clientX,y:e.clientY,dx:0,dy:0};
+ if(e.pointerType=='mouse'){if(document.pointerLockElement)firing=true;else lock()}else if(p.x<innerWidth/2)joy=p;else eye=p};
+onpointermove=e=>{if(joy?.id==e.pointerId){joy.dx=e.clientX-joy.x;joy.dy=e.clientY-joy.y}if(eye?.id==e.pointerId){look((e.clientX-eye.x)*2,(e.clientY-eye.y)*2);eye.x=e.clientX;eye.y=e.clientY}};
+onpointerup=onpointercancel=e=>{if(e.pointerType=='mouse')firing=false;if(joy?.id==e.pointerId)joy=null;if(eye?.id==e.pointerId)eye=null};
+$('fire').onpointerdown=()=>firing=true;$('fire').onpointerup=$('fire').onpointercancel=()=>firing=false;
+onresize=()=>{R.setPixelRatio(Math.min(devicePixelRatio,1.5));R.setSize(innerWidth,innerHeight,false);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()};
+onresize();requestAnimationFrame(frame);
+</script></body></html>
